@@ -17,9 +17,9 @@ dialog{width:min(510px,95vw);padding:24px;color:inherit}dialog::backdrop{backgro
 .check:has(:checked){color:#087758;font-weight:bold}
 @media(max-width:1050px){.card:first-child svg{display:none}}
 @media(max-width:650px){.stats{gap:6px;font-size:12px;flex-wrap:wrap}.card:first-child{padding-right:4px}}
-</style>
+[hidden]{display:none!important}#sync{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin:14px 0 -12px;color:#586273;font-size:13px;overflow-wrap:anywhere}#sync button{height:34px}</style>
 <header><div><div class="brand"><span class="logo" data-i="logo"></span>체험단 일정 관리</div><div class="tools" style="width:auto"><button id="importBtn"><i data-i="up"></i><span><span class="csv">CSV </span>가져오기</span></button><button id="exportBtn"><i data-i="down"></i><span><span class="csv">CSV </span>내보내기</span></button></div></div></header>
-<main>
+<main><div id="sync"><span id="syncLabel">이 기기에만 저장</span><button hidden id="transfer">이 기기 목록 이전</button><button hidden id="login">Google 로그인</button></div>
 <div class="line intro"><div><h1>체험단 관리</h1><p id="today"></p></div><button class="primary" id="add"><i data-i="plus"></i>체험단 추가</button></div>
 <div class="cards">
 <div class="card"><div>전체 체험단<strong id="total"></strong><div class="stats" id="stats"></div></div>
@@ -64,11 +64,12 @@ const samples=[
 ['서울 중구','동역사역','음식','나마스시','스시정식',94000,'특정식 2인','','04-26'],
 ['서울 마포','합정역','음식','당인리극장','닭도리탕,미나리전',40000,'4만원','','04-24']]
 samples.forEach(r=>r[8]=year+'-'+r[8])
-let data=samples,editing=-1,direction=1,timer,pending
+let importVersion,importSession;let data=samples,editing=-1,direction=1,timer,pending
 const form=$('entry'),modal=$('modal'),fmt=n=>n.toLocaleString('ko-KR'),esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,3500)}
 try{const raw=localStorage.getItem(key);if(raw!==null)data=JSON.parse(raw);else localStorage.setItem(key,JSON.stringify(data))}catch{alert('저장소를 읽을 수 없습니다. 브라우저의 로컬 저장 설정을 확인하세요.')}
-function save(next){
+async function save(next){
+ if(user)return cloudSave(next)
  try{localStorage.setItem(key,JSON.stringify(next))}catch{alert('저장하지 못했습니다. 브라우저 저장 권한과 용량을 확인하세요.');return false}
  data=next;render();toast('저장했습니다.');return true
 }
@@ -103,18 +104,19 @@ function resetFilters(){for(const k of ['q','region','category'])$(k).value=''}
 for(const k of ['q','region','category'])$(k).oninput=render
 $('sort').onclick=()=>{direction*=-1;$('sort').lastElementChild.textContent=direction===1?'마감 빠른순':'마감 늦은순';render()}
 function openForm(i){
+ editVersion=revision
  editing=i;form.reset();$('title').textContent=i<0?'체험단 추가':'체험단 수정'
  if(i>=0)fields.forEach((k,j)=>form.elements.namedItem(k).value=j===5?fmt(data[i][j]):data[i][j])
  modal.showModal()
 }
 $('add').onclick=()=>openForm(-1)
 $('close').onclick=$('cancel').onclick=()=>modal.close()
-$('rows').onchange=e=>{
+$('rows').onchange=async e=>{
  const checkbox=e.target,i=Number(checkbox.dataset.index)
  if(!Number.isInteger(i))return
  const next=data.slice()
  next[i]=[...data[i].slice(0,9),checkbox.checked]
- if(save(next))$('rows').querySelector('[data-index="'+i+'"]').focus({preventScroll:true})
+ if(await save(next))$('rows').querySelector('[data-index="'+i+'"]')?.focus({preventScroll:true})
  else checkbox.checked=!checkbox.checked
 }
 $('rows').onclick=e=>{
@@ -137,13 +139,14 @@ function validate(row){
  if(!/^\d{4}-\d\d-\d\d$/.test(r[8])||!Number.isFinite(Date.parse(r[8]))||new Date(r[8]).toISOString().slice(0,10)!==r[8])throw Error('마감일을 YYYY-MM-DD 형식으로 확인하세요.')
  return r
 }
-form.onsubmit=e=>{
+form.onsubmit=async e=>{
  e.preventDefault()
  try{
+ if(editing>=0&&editVersion!==revision)throw Error("목록이 변경되었습니다. 최신 항목을 다시 열어주세요.")
  const row=validate(fields.map(k=>form.elements.namedItem(k).value)),next=data.slice()
  row[9]=editing>=0&&!!data[editing][9]
  if(editing<0)next.push(row);else next[editing]=row
- resetFilters();if(save(next))modal.close()
+ resetFilters();if(await save(next))modal.close()
  }catch(err){alert(err.message)}
 }
 $('exportBtn').onclick=()=>{
@@ -173,15 +176,101 @@ $('importBtn').onclick=()=>$('file').click()
 $('file').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;e.target.value=''
  try{
- pending=parseCSV((await f.text()).replace(/^\ufeff/,'').replace(/\r\n?/g,'\n'))
+ importVersion=revision;importSession=session;pending=parseCSV((await f.text()).replace(/^\ufeff/,'').replace(/\r\n?/g,'\n'))
  $('info').textContent='파일에 '+pending.length+'건이 있습니다. 전체 교체 시 기존 '+data.length+'건이 삭제됩니다.'
  $('restore').returnValue='';$('restore').showModal()
  }catch(err){alert(err.message)}
 }
 $('restore').onclose=()=>{
+ if(importSession!==session||importVersion!==revision){toast('목록이 변경되었습니다. 다시 가져오세요.');return}
  const action=$('restore').returnValue
  if(action==='replace'||action==='append'){resetFilters();save(action==='replace'?pending:data.concat(pending))}
 }
+const firebaseConfig = {
+ apiKey:"AIzaSyDo92OJPQz1rYsPhSCzn0MFeXl3UJgrkAo",
+ authDomain:"blogreview-552c5.firebaseapp.com",
+ projectId:"blogreview-552c5",
+ storageBucket:"blogreview-552c5.firebasestorage.app",
+ messagingSenderId:"148207411319",
+ appId:"1:148207411319:web:75769bae3ce94cc088e672"
+}
+const syncLabel=$('syncLabel'),login=$('login'),transfer=$('transfer')
+let user=null,ref=null,stop,revision=0,ready=false,busy=false,editVersion,db,auth,provider,session=0
+function setSyncStatus(message){syncLabel.textContent=message}
+function cloudView(){
+ const gen=++session
+ stop?.()
+ ready=false;revision=0;transfer.hidden=true
+ modal.close();$('restore').close();resetFilters()
+ if(!user){
+  login.textContent='Google 로그인'
+  setSyncStatus('이 기기에만 저장')
+  data=JSON.parse(localStorage.getItem(key)||'[]');render();return
+ }
+ data=[];render();login.textContent='로그아웃'
+ setSyncStatus('클라우드에 연결 중…')
+ ref=db.board(user.uid)
+ stop=listen(ref,{includeMetadataChanges:true},snap=>{
+  if(gen!==session||snap.metadata.hasPendingWrites)return
+  ready=!snap.metadata.fromCache
+  if(!ready){setSyncStatus('연결 확인 중 · 저장 일시 중지');transfer.hidden=true;return}
+  const doc=snap.data()
+  revision=doc?.version||0
+  data=doc?JSON.parse(doc.rows):[]
+  render()
+  transfer.hidden=!!doc||!JSON.parse(localStorage.getItem(key)||'[]').length
+  setSyncStatus(user.email+' · '+(doc?'동기화됨':'빈 클라우드 목록'))
+ },err=>{
+  if(gen!==session)return
+  ready=false;transfer.hidden=true
+  setSyncStatus('연결 실패 · '+err.code+' · Firestore 규칙을 확인하세요.')
+ })
+}
+async function cloudSave(next){
+ if(busy||!ready){alert('연결 또는 저장이 끝난 후 다시 시도하세요.');return false}
+ const expected=revision,target=ref,gen=session
+ busy=true;login.disabled=true
+ try{
+  const rows=JSON.stringify(next)
+  await db.runTransaction(async tx=>{
+   const old=await tx.get(target)
+   if((old.data()?.version||0)!==expected)throw Error('다른 기기에서 변경했습니다. 최신 목록을 확인한 후 다시 시도하세요.')
+   tx.set(target,{version:expected+1,rows})
+  })
+  if(gen!==session)return false
+  if(revision<=expected){revision=expected+1;data=next;render()}
+  transfer.hidden=true;toast('클라우드에 저장했습니다.');return true
+ }catch(err){alert('저장 실패 · '+err.message);render();return false}
+ finally{busy=false;login.disabled=false}
+}
+transfer.onclick=()=>{
+ const local=JSON.parse(localStorage.getItem(key)||'[]')
+ if(user&&ready&&!revision&&confirm('이 기기의 목록 '+local.length+'건을 '+user.email+' 계정으로 복사할까요? 샘플도 포함됩니다. 원본은 기기에 남습니다.'))save(local)
+}
+async function setup(){
+ if(location.protocol==='file:')return
+ login.disabled=true
+ setSyncStatus('로그인 확인 중…')
+ try{
+  const url='https://www.gstatic.com/firebasejs/12.7.0/firebase-'
+  const app=await import(url+'app.js'),a=await import(url+'auth.js'),f=await import(url+'firestore.js')
+  const instance=app.initializeApp(firebaseConfig)
+  auth=a.getAuth(instance);provider=new a.GoogleAuthProvider()
+  const store=f.getFirestore(instance)
+  db={board:id=>f.doc(store,'reviewBoards',id),runTransaction:fn=>f.runTransaction(store,fn)}
+  listen=(target,...args)=>f.onSnapshot(target,...args)
+  a.onAuthStateChanged(auth,account=>{
+   user=account;login.hidden=false;login.disabled=false;cloudView()
+  })
+  login.onclick=async()=>{
+   try{if(user)await a.signOut(auth);else await a.signInWithPopup(auth,provider)}
+   catch(err){alert('로그인 상태 변경 실패 · '+err.code)}
+  }
+ }catch{setSyncStatus('Firebase 연결 실패 · 이 기기에만 저장')}
+}
+let listen
+setup()
+
 render();setInterval(render,60000)
 </script></html>
 

@@ -40,6 +40,10 @@ section+section,#rounds article{margin-top:14px}
 .units input:focus-visible+span{outline:2px solid coral}
 article{border-top:1px solid #e7e8ee;padding-top:14px}
 .remove{border:0;color:#727888;font-size:13px;padding:0 4px;min-height:32px}
+.venue{display:block;margin-top:12px;font-size:13px;font-weight:600}
+.venue input{display:block;margin-top:6px;font-weight:400}
+.breakdown{border-bottom:1px solid #eee;padding-bottom:14px}
+.breakdown strong{flex:none}
 .amounts label{flex:1;min-width:0;font-weight:600;font-size:13px;position:relative}
 .amounts input{display:block;text-align:right;margin-top:6px;padding:0 25px 0 4px;font-weight:500}
 .amounts label:after{content:"원";position:absolute;right:9px;bottom:11px;color:#737989}
@@ -102,6 +106,7 @@ textarea{width:100%;margin-top:10px;font:inherit;border:1px solid #dfe1e7;border
 <template id="round">
 <article>
 <div class="line"><h3></h3><button class="remove">차수 삭제</button></div>
+<label class="venue">음식점명<input placeholder="음식점 이름 (선택)"></label>
 <div class="amounts"><label>총 금액<input inputmode="numeric" placeholder="0" maxlength="19"></label><label>이 중 술값<input inputmode="numeric" placeholder="0" maxlength="19"></label></div>
 <table><thead><tr><th>이름</th><th>참석</th><th>반값</th><th>술값 제외</th></tr></thead><tbody></tbody></table>
 <p class="hint">이름을 추가하면 참석 여부와 옵션을 선택할 수 있어요.</p>
@@ -111,7 +116,8 @@ textarea{width:100%;margin-top:10px;font:inherit;border:1px solid #dfe1e7;border
 <script>
 const $=id=>document.getElementById(id)
 const people=[]
-const newRound=()=>({total:0n,drink:0n,options:new Map()})
+const newRound=()=>({venue:'',total:0n,drink:0n,options:new Map()})
+const roundLabel=(r,i)=>[(i+1)+'차',r.venue.trim()].filter(Boolean).join(' ')
 const rounds=[newRound()]
 const money=n=>n.toLocaleString('ko-KR')+'원'
 let message=''
@@ -140,6 +146,10 @@ function draw(){
   const box=$('round').content.firstElementChild.cloneNode(true)
   const title=(i+1)+'차'
   box.querySelector('h3').textContent=title
+  const venue=box.querySelector('.venue input')
+  venue.setAttribute('aria-label',title+' 음식점명')
+  venue.value=r.venue
+  venue.oninput=()=>{r.venue=venue.value;update()}
   const remove=box.querySelector('button')
   remove.hidden=rounds.length===1
   remove.setAttribute('aria-label',title+' 삭제')
@@ -244,7 +254,7 @@ function update(){
    if(!totals.has(name))totals.set(name,{sum:0n,parts:[]})
    const person=totals.get(name)
    person.sum+=amount
-   person.parts.push((i+1)+'차 '+money(amount))
+   person.parts.push(roundLabel(r,i)+' '+money(amount))
    collected+=amount
   }
  })
@@ -255,7 +265,15 @@ function update(){
  out.append(summary)
  if(!total){out.append(node('p','참석자와 금액을 입력하면 정산 내역이 표시됩니다.','hint'));return}
  const bar='━━━━━━━━━━'
- const lines=['💰 정산 (총 '+money(total)+' · '+totals.size+'명)',bar,...rounds.map((r,i)=>'• '+(i+1)+'차 '+money(r.total)),bar]
+ const lines=['💰 정산 (총 '+money(total)+' · '+totals.size+'명)',bar]
+ const breakdown=node('div','','breakdown')
+ rounds.forEach((r,i)=>{
+  const label=roundLabel(r,i)
+  breakdown.append(pair(label,r.total))
+  lines.push('• '+label+' '+money(r.total))
+ })
+ out.append(breakdown)
+ lines.push(bar)
  for(const name of people){
   if(!totals.has(name))continue
   const {sum,parts}=totals.get(name)
@@ -263,7 +281,7 @@ function update(){
   const item=node('div','','person')
   item.append(pair(name,sum),node('div',detail,'detail'))
   out.append(item)
-  lines.push('▶ '+name+' '+money(sum)+' ('+detail+')')
+  lines.push('▶ '+name+' '+money(sum),'('+detail+')')
  }
  message=[...lines,bar].join('\n')
  $('copy').disabled=false
